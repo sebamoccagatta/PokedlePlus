@@ -1,0 +1,24 @@
+{
+  "name": "pokedle-plus-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Red de seguridad de Pokedle+ (solo desarrollo). No forma parte del bundle ni del despliegue.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "npm run test:autocontrol && npm run test:logica && npm run test:ui",
+    "test:autocontrol": "node autocontrol/verificar.js",
+    "test:logica": "playwright test --config playwright.logica.config.js",
+    "test:ui": "playwright test --project=correcto-build --project=correcto-strict --project=conocidos-build --project=conocidos-strict",
+    "test:correcto": "playwright test --project=correcto-build --project=correcto-strict",
+    "test:conocidos": "playwright test --project=conocidos-build --project=conocidos-strict",
+    "test:visual": "playwright test --project=visual",
+    "test:visual:actualizar": "playwright test --project=visual --update-snapshots"
+  },
+  "devDependencies": {
+    "@fontsource-variable/outfit": "6.0.1",
+    "@playwright/test": "1.66.1"
+  }
+}

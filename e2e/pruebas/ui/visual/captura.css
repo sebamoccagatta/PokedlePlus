@@ -1,0 +1,4 @@
+/* La barra de progreso de los toasts depende del reloj: se oculta solo para capturar. */
+.h-1.bg-black\/20 { visibility: hidden !important; }
+/* El confeti es aleatorio: se oculta solo para capturar (la app no usa otros canvas). */
+canvas { visibility: hidden !important; }

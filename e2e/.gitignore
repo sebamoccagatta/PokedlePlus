@@ -1,0 +1,7 @@
+node_modules
+.tmp
+test-results
+playwright-report
+# Solo se versiona la línea base de Linux (la de CI).
+pruebas/ui/visual/linea-base/*
+!pruebas/ui/visual/linea-base/linux
