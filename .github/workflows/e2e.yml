@@ -1,0 +1,60 @@
+name: E2E y red de regresión
+
+# Workflow separado de CI a propósito: no toca ci.yml ni su check requerido ("Tests and build").
+# Sin secretos, sin bases de datos, sin producción: todo el backend es simulado (ver e2e/apoyo).
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Red de regresión (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Misma imagen con la que se generó la línea base visual (v1.66.1-noble, Chromium incluido).
+    container:
+      image: mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+      options: --init --ipc=host
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Dependencias del backend (handlers reales)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Dependencias del frontend
+        run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - name: Dependencias de la red de pruebas
+        run: npm ci --prefix e2e --ignore-scripts --no-audit --no-fund
+      - name: Autocontrol de los fallos esperados
+        run: npm run test:autocontrol --prefix e2e
+      - name: Lógica y contratos
+        run: npm run test:logica --prefix e2e
+      - name: Comportamiento correcto (build de producción y dev con StrictMode)
+        run: npm run test:correcto --prefix e2e
+      - name: Defectos conocidos (fallos esperados)
+        run: npm run test:conocidos --prefix e2e
+      - name: Línea base visual
+        run: npm run test:visual --prefix e2e
+      # Trazas, capturas y diferencias visuales del paso que falló. Solo contienen datos ficticios.
+      - name: Evidencia del fallo
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: evidencia-e2e
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
