@@ -6,6 +6,7 @@ import {
   getRecommendedMode,
   getModeStatus,
 } from "../utils/dailyMission.js";
+import { GAME_SAVED_EVENT } from "./useGameState.js";
 
 export function useHomeDashboard({ dayKey, modeCatalog, t }) {
   const [statusByMode, setStatusByMode] = useState(() => ({}));
@@ -37,7 +38,11 @@ export function useHomeDashboard({ dayKey, modeCatalog, t }) {
     syncDashboard();
 
     window.addEventListener("storage", syncDashboard);
-    return () => window.removeEventListener("storage", syncDashboard);
+    window.addEventListener(GAME_SAVED_EVENT, syncDashboard);
+    return () => {
+      window.removeEventListener("storage", syncDashboard);
+      window.removeEventListener(GAME_SAVED_EVENT, syncDashboard);
+    };
   }, [dayKey, modeCatalog]);
 
   const missionProgress = useMemo(

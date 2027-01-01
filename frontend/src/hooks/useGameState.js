@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { apiGuess, apiMeta, apiPokemon } from "../api.js";
+import { recordGameResult } from "./useStats.js";
 import pokemonData from "../data/pokemon.json";
 import { compareGuess, fnv1a } from "../utils/gameLogic.js";
 import { getMaxAttempts } from "../constants/game.js";
@@ -10,6 +11,14 @@ import {
 import confetti from "canvas-confetti";
 
 const STORAGE_PREFIX = "pokedleplus:v1:";
+const EMPTY_STATE = { dayKey: "", attempts: [], finished: false, won: false };
+// Se emite cuando se guarda una partida que no está en pantalla.
+export const GAME_SAVED_EVENT = "pokedleplus:game-saved";
+
+// Identidad de una partida: variante + desafío (fecha, o clave de Infinito).
+function gameId(mode, dayKey) {
+  return `${mode}:${dayKey}`;
+}
 function loadMode() {
   // UX decision: app should always open on Home.
   // We intentionally avoid restoring the previous in-game mode.
@@ -92,14 +101,16 @@ function triggerWinConfetti() {
 
 export function useGameState(t, addToast, clearToasts) {
   const [mode, setMode] = useState(loadMode());
-  const [dayKey, setDayKey] = useState("");
-  const [state, setState] = useState({
-    dayKey: "",
-    attempts: [],
-    finished: false,
-    won: false,
-  });
-  const [busy, setBusy] = useState(false);
+  const [homeDayKey, setHomeDayKey] = useState("");
+  // Partida en pantalla: null (cargando o sin variante), "ready" o "error".
+  // El ref es la copia que leen las operaciones asíncronas al resolverse.
+  const [session, setSession] = useState(null);
+  const sessionRef = useRef(null);
+  const [loadRetry, setLoadRetry] = useState(0);
+  // Partidas con un intento en vuelo.
+  const pendingRef = useRef(new Set());
+  const [pending, setPending] = useState(() => new Set());
+  const [savedRevision, setSavedRevision] = useState(0);
   const [error, setError] = useState("");
   const [revealIndex, setRevealIndex] = useState(-1);
   const revealTimersRef = useRef([]);
@@ -129,14 +140,39 @@ export function useGameState(t, addToast, clearToasts) {
     setInfiniteKey(next);
   }, []);
 
+  const showSession = useCallback((next) => {
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
+  const retryLoad = useCallback(() => setLoadRetry((n) => n + 1), []);
+
+  // Solo se expone la partida si corresponde a la variante y al desafío actuales:
+  // nunca se renderiza la anterior bajo la nueva, ni siquiera un instante.
+  const isShown =
+    session !== null &&
+    session.mode === mode &&
+    (mode !== "infinite" || session.dayKey === infiniteKey);
+  const ready = isShown && session.status === "ready";
+  const loadError = isShown && session.status === "error";
+  const state = ready ? session.state : EMPTY_STATE;
+  // Mientras carga una variante diaria se muestra el día del Home, sin usarlo como identidad.
+  const dayKey = ready
+    ? session.dayKey
+    : mode === "infinite"
+      ? ""
+      : homeDayKey;
+  const busy = ready && pending.has(gameId(mode, session.dayKey));
+
   useEffect(() => {
+    // Cada ejecución es un ciclo de carga; al salir queda invalidado (cubre A → B → A).
+    let cancelled = false;
     for (const t of revealTimersRef.current) clearTimeout(t);
     revealTimersRef.current = [];
     setRevealIndex(-1);
+    showSession(null);
 
     if (!mode) {
-      setDayKey("");
-      setState({ dayKey: "", attempts: [], finished: false, won: false });
       setError("");
       clearToasts();
       return;
@@ -158,10 +194,10 @@ export function useGameState(t, addToast, clearToasts) {
         }
       } else {
         const meta = await apiMeta(mode);
+        if (cancelled) return;
+        if (!meta?.dayKey) throw new Error("meta_without_day_key");
         activeDayKey = meta.dayKey;
       }
-
-      setDayKey(activeDayKey);
 
       const loaded = loadState(activeDayKey, mode);
       const modeMaxAttempts = getMaxAttempts(mode);
@@ -171,7 +207,12 @@ export function useGameState(t, addToast, clearToasts) {
         ? { ...loaded, finished: true, won: false }
         : loaded;
 
-      setState(normalized);
+      showSession({
+        mode,
+        dayKey: activeDayKey,
+        status: "ready",
+        state: normalized,
+      });
       if (normalized !== loaded) {
         saveState(normalized, mode);
       }
@@ -230,21 +271,32 @@ export function useGameState(t, addToast, clearToasts) {
       }
     })().catch((e) => {
       console.error(e);
-      setError(t("game.meta_error"));
+      if (cancelled) return;
+      showSession({ mode, dayKey: "", status: "error" });
     });
-  }, [mode, infiniteKey, addToast, clearToasts]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, infiniteKey, loadRetry, addToast, clearToasts, showSession]);
 
   // Global dayKey for Home
   useEffect(() => {
     if (mode) return;
+    let cancelled = false;
+    // El día anterior pudo vencer: no se muestra hasta confirmarlo.
+    setHomeDayKey("");
     (async () => {
       try {
         const meta = await apiMeta("classic");
-        setDayKey(meta.dayKey);
+        if (!cancelled) setHomeDayKey(meta.dayKey);
       } catch (e) {
         console.error(e);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [mode]);
 
   const changeMode = useCallback((newMode) => {
@@ -271,7 +323,13 @@ export function useGameState(t, addToast, clearToasts) {
 
   const handleTryWithItem = useCallback(
     async (pick) => {
-      if (!dayKey || !pick) return;
+      const origin = sessionRef.current;
+      if (!pick || origin?.status !== "ready" || origin.mode !== mode) return;
+
+      const { dayKey, state } = origin;
+      const id = gameId(origin.mode, dayKey);
+      // Un intento por partida a la vez, aunque se haya salido y vuelto a entrar.
+      if (pendingRef.current.has(id)) return;
 
       if (state.finished) {
         addToast({
@@ -295,11 +353,19 @@ export function useGameState(t, addToast, clearToasts) {
         return;
       }
 
-      setBusy(true);
+      pendingRef.current.add(id);
+      setPending(new Set(pendingRef.current));
       setError("");
 
+      const shownNow = () => {
+        const current = sessionRef.current;
+        return current && gameId(current.mode, current.dayKey) === id
+          ? current
+          : null;
+      };
+
       try {
-        const activeMode = mode || "classic";
+        const activeMode = origin.mode;
         let p, g;
 
         if (activeMode === "infinite") {
@@ -344,7 +410,18 @@ export function useGameState(t, addToast, clearToasts) {
           isCorrect: Boolean(g?.comparison?.isCorrect),
         };
 
-        const nextAttempts = [attempt, ...state.attempts];
+        // La respuesta pertenece a la partida que la pidió, esté o no en pantalla.
+        // Si no está lista en pantalla, su registro es lo guardado.
+        const shown = shownNow();
+        const base =
+          shown?.status === "ready"
+            ? shown.state
+            : loadState(dayKey, activeMode);
+        if (base.finished || base.attempts.some((a) => a.id === attempt.id)) {
+          return;
+        }
+
+        const nextAttempts = [attempt, ...base.attempts];
         const isWin = Boolean(attempt.isCorrect);
         const modeMaxAttempts = getMaxAttempts(activeMode);
         const isOutOfAttempts = !isWin && nextAttempts.length >= modeMaxAttempts;
@@ -356,9 +433,7 @@ export function useGameState(t, addToast, clearToasts) {
           won: isWin,
         };
 
-        setState(next);
         saveState(next, activeMode);
-        scheduleReveal();
 
         if (next.finished) {
           trackLocalMetricEventOnce({
@@ -372,6 +447,20 @@ export function useGameState(t, addToast, clearToasts) {
             },
           });
         }
+
+        if (shown?.status !== "ready") {
+          // Queda guardada; los efectos visibles se verán al volver a esa partida.
+          // La estadística no puede esperar a que se reabra: en pantalla la registra App.
+          if (next.finished) {
+            recordGameResult(activeMode, dayKey, next.won, next.attempts.length);
+          }
+          setSavedRevision((n) => n + 1);
+          window.dispatchEvent(new Event(GAME_SAVED_EVENT));
+          return;
+        }
+
+        showSession({ ...shown, state: next });
+        scheduleReveal();
 
         if (isWin) {
           addToast({
@@ -401,6 +490,7 @@ export function useGameState(t, addToast, clearToasts) {
         }
       } catch (e) {
         console.error(e);
+        if (!shownNow()) return;
         setError(`${t("game.try_error")} ${e.message}`);
         addToast({
           kind: "error",
@@ -408,10 +498,11 @@ export function useGameState(t, addToast, clearToasts) {
           message: String(e.message || t("game.try_again")),
         });
       } finally {
-        setBusy(false);
+        pendingRef.current.delete(id);
+        setPending(new Set(pendingRef.current));
       }
     },
-    [dayKey, state, mode, t, addToast, scheduleReveal],
+    [mode, t, addToast, scheduleReveal, showSession],
   );
 
   return {
@@ -419,6 +510,10 @@ export function useGameState(t, addToast, clearToasts) {
     dayKey,
     state,
     busy,
+    ready,
+    loadError,
+    retryLoad,
+    savedRevision,
     error,
     setError,
     canReveal,

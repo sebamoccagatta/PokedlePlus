@@ -167,6 +167,7 @@
     "loading_more": "Loading more...",
     "scroll_more": "Scroll to load more",
     "meta_error": "Could not load game metadata.",
+    "retry": "Retry",
     "search_error": "Search failed.",
     "win_title": "You won!",
     "win_message": "Come back tomorrow for a new Pokemon.",

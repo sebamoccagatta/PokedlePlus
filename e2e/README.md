@@ -66,8 +66,6 @@ Los pasos de prueba del workflow tardan unos 4 minutos con 4 CPU, sin contar la 
 
 | Id | Dónde se verifica | Resultado esperado hoy |
 |---|---|---|
-| B1 | `ui/conocidos/defectos.spec.js` | Ganar en Gen I y cambiar de modo registra victoria en Clásico. Falla en build y en strict (40/40 repeticiones). |
-| B2 | idem | Victoria en Infinito suma en Clásico. Falla en build y en strict. |
 | B3 | idem | Al perder se muestra "¡Ganaste!". |
 | B4 | idem | `test.fixme`: no revelar la respuesta al perder es una decisión funcional pendiente. |
 | B5 | idem | Cambiar el tema no recolorea las casillas de la partida. |
@@ -83,20 +81,15 @@ Los pasos de prueba del workflow tardan unos 4 minutos con 4 CPU, sin contar la 
 | I5 | idem | `silhouette-target` y `pokemon` no limitan pedidos por IP. |
 | I7 | idem | Los 500 devuelven el mensaje interno de la base al cliente. |
 | I6 | `ui/conocidos/variantes.spec.js` | Silueta expone el nombre en `alt` y en localStorage desde la etapa 1. |
-| B1b, B1c, B2b | `ui/conocidos/variantes.spec.js` | Victoria fantasma al seguir la variante sugerida; victoria real sin sus intentos; derrota en Infinito corta la racha de Clásico. |
-| N1 | idem | Una pestaña desactualizada pisa la victoria de otra. |
-| N2 | idem | Elegir antes de cargar la partida borra los intentos guardados. |
-| N3 | idem | Una victoria que responde después de cambiar de variante se muestra y se cuenta en la nueva. |
-| N4 | idem | La carga tardía de otra variante mezcla sus intentos con la partida actual y quedan guardados. |
-
-Nota sobre B1 y B2: una primera versión leía las estadísticas antes de que el efecto las escribiera y parecía "solo StrictMode". Al sincronizar la lectura (la prueba vuelve a Home, lo que deja que el render posterior escriba), fallan en build y en strict.
+| N6 | `ui/conocidos/orden-de-racha.spec.js` | Un resultado de un día anterior al último contado suma totales y distribución, pero no reordena la racha. |
+| N1 | `ui/conocidos/variantes.spec.js` | Una pestaña desactualizada pisa la victoria de otra. |
 
 ### Cobertura pendiente
 
 - Búsqueda real con `pg_trgm`: la base simulada siempre fuerza el respaldo `ILIKE`.
 - Upstash real: solo se ejercita el respaldo en memoria del límite de pedidos.
 - Silueta: teclado, filtros visuales de cada etapa y recarga después de terminar.
-- Claves anteriores (`pokedleplus:v1:{día}` y `pokedle_state_v1`, leídas por `dailyMission.js`): no hay pruebas. Por lectura del código, valen para todos los modos y la segunda no depende del día.
+- Claves anteriores: caracterizadas (ver "Almacenamiento histórico"), pero no se decidió migrarlas ni dejar de leerlas.
 - Recarga tras derrota: solo Clásico y Gen VI (más estadística en Gen I).
 - Estadísticas y Silueta en inglés; compartir con Web Share nativo; misión diaria completa (10/10).
 - Service worker/PWA: bloqueado en las pruebas. Navegadores distintos de Chromium.
@@ -104,7 +97,7 @@ Nota sobre B1 y B2: una primera versión leía las estadísticas antes de que el
 
 ## Concurrencia
 
-`listo()`, `intentar()`, `cambiarModo()` y `volverAlHome()` **serializan**: esperan a que la app se asiente. Para superponer operaciones se usan `elegir()` + `api.retener(funcion, filtro)`, que deja los pedidos en vuelo hasta soltarlos (`concurrencia.spec.js`, N2, N3, N4). Las pestañas de un mismo `context` comparten `localStorage`; cada prueba tiene su contexto. No se controla el entrelazado de escrituras dentro del navegador: N1 es el caso consecutivo con estado viejo.
+`listo()`, `intentar()`, `cambiarModo()` y `volverAlHome()` **serializan**: esperan a que la app se asiente. Para superponer operaciones se usan `elegir()` + `api.retener(funcion, filtro)`, que deja los pedidos en vuelo hasta soltarlos (`concurrencia.spec.js`, `integridad-partida.spec.js`). Las pestañas de un mismo `context` comparten `localStorage`; cada prueba tiene su contexto. No se controla el entrelazado de escrituras dentro del navegador: N1 es el caso consecutivo con estado viejo.
 
 `cambiarModo()` vence los avisos con el reloj simulado, porque tapan el encabezado durante 5 s.
 
@@ -127,25 +120,57 @@ Si cambia el marcado, se adapta `apoyo/juego.js`; las aserciones de comportamien
 - Las capturas muestran la UI **actual**, no un diseño aprobado.
 - Los sprites son sintéticos (`apoyo/sprites.js`): no se versiona material de terceros.
 
+## Integridad de la partida (Fase 1A)
+
+Resueltos: N2, N3, N4, N5, N5b y N5c (`correcto/estadisticas-fuera-de-pantalla.spec.js`); y como consecuencia B1, B1b, B1c, B2 y B2b (`correcto/estadisticas-variantes.spec.js`).
+Relación causal comprobada: al volver a exponer la última partida cargada bajo otra variante, esos cinco fallan otra vez.
+
+Invariantes de `useGameState`:
+
+1. Una partida se identifica por variante + desafío (fecha, o clave de Infinito). El estado solo se expone si coincide con la actual.
+2. No se puede intentar hasta que la partida está cargada. Una carga fallida muestra un aviso que no vence, con reintento.
+3. Cada ejecución del efecto de carga es un ciclo; al salir queda invalidado, incluso si se vuelve a la misma variante.
+4. Un intento pertenece a la partida que lo envió. Se agrega al estado en pantalla si esa partida está cargada; si no, a lo guardado. Nunca reabre una partida terminada ni repite un Pokémon.
+5. Hay como máximo un intento en vuelo por partida; otra variante puede jugar mientras tanto.
+6. Avisos, festejo, revelado y errores solo aparecen sobre su propia partida. Un guardado fuera de pantalla emite `pokedleplus:game-saved`.
+
+Por qué alcanza con la identidad de la partida:
+
+- Una carga lee el almacenamiento **después** de recibir el día y publica la partida en la misma tarea, sin esperas en el medio: no puede restaurar una lectura vieja.
+- Un intento nuevo no puede empezar mientras haya otro de la misma partida, así que el `finally` de uno nunca libera a otro.
+- Infinito resuelve y guarda dentro del mismo click: nunca queda en vuelo.
+
+Estas garantías valen dentro de una pestaña. Entre pestañas sigue N1 (Fase 1B).
+
+### Contabilización de resultados
+
+- Hay una sola función, `recordGameResult(modo, día, ganada, intentos)` en `useStats.js`. En pantalla la llama `App`; fuera de pantalla, `useGameState` con la identidad de la partida. Nunca las dos para el mismo guardado.
+- No repite `lastPlayedDay` de la variante, que está guardado: reabrir o recargar no vuelve a contar. El formato de las estadísticas no cambió.
+- Un día anterior al último contado suma, pero no mueve la racha ni `lastPlayedDay` (N6).
+- Vale dentro de una pestaña. Dos pestañas a la vez no tienen garantía de atomicidad (1B), y la idempotencia por historial de partidas es de 1C.
+Si falla un intento de otra variante, no se avisa: al volver, el Pokémon no figura y se puede repetir.
+
+## Almacenamiento histórico
+
+| Clave | Quién la escribió | Identidad que conserva | Quién la lee hoy |
+|---|---|---|---|
+| `pokedleplus:v1:{día}` | `1b915a0` (2026-01-02) hasta antes de `5152981` (2026-01-04) | Día. No hay variante: existía una sola. | `dailyMission.js`, como respaldo para todas las variantes |
+| `pokedleplus:v1:{día}:{modo}` | `5152981` en adelante | Día (o clave de Infinito) y variante | `useGameState` y `dailyMission.js` |
+| `pokedle_state_v1` | Nadie: `8ffbde5` agregó solo la lectura | Ninguna | `dailyMission.js`, último respaldo, sin mirar la fecha |
+
+- El valor siempre fue `{ dayKey, attempts, finished, won }`, con la misma forma de intento desde `1b915a0`. No hace falta conversión.
+- Precedencia en `dailyMission.js`: con modo, sin modo, `pokedle_state_v1`. Gana la primera que sea un JSON de tipo objeto, aunque esté vacío.
+- `useGameState` solo carga la clave con modo. No hay evidencia para atribuir una clave sin modo a una variante actual, así que no se migra, ni se borra, ni se modifica.
+- `frontend/src/storage.js` (formato sin `won`, con borrado de días viejos) no lo importa ningún archivo desde que existe en el historial revisado.
+- Los límites de intentos cambiaron (sin límite, 15, 20, 30 y por variante). Una partida abierta que supera el límite actual se cierra como perdida sin recortar intentos.
+
 ## Orden de trabajo siguiente (sin implementar)
-
-**Fase 1A: integridad del estado de juego**
-
-- N2: pérdida de intentos guardados.
-- N3: respuestas tardías contaminan otras variantes.
-- N4: cargas tardías mezclan y persisten estados incorrectos.
-
-Antes de modificar el almacenamiento o `useGameState`:
-
-- Caracterizar `pokedle_state_v1` y `pokedleplus:v1:{día}`.
-- Agregar fixtures de los formatos anteriores.
-- Confirmar las reglas de recuperación y compatibilidad de partidas.
 
 **Fase 1B: persistencia concurrente**
 
-- N1, protección frente a escrituras obsoletas, compatibilidad de almacenamiento y concurrencia entre pestañas.
+- N1, protección frente a escrituras obsoletas y concurrencia entre pestañas.
+- Decidir qué hacer con las claves anteriores, en particular que `pokedle_state_v1` no dependa del día.
 
 **Fase 1C: integridad de estadísticas**
 
-- B1, B1b, B1c, B2, B2b y B10.
-- Contabilización idempotente, aislamiento entre modos y conservación de las estadísticas existentes.
+- Contabilización idempotente por historial, orden de la racha (N6), B10 y conservación de las estadísticas existentes.
