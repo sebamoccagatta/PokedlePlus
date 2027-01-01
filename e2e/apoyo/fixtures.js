@@ -23,13 +23,16 @@ class Api {
     this.reglas.push({ funcion, estado, cuerpo, veces });
   }
   cortarRed(funcion, veces = Infinity) { this.reglas.push({ funcion, corte: true, veces }); }
-  /** Retiene las respuestas (opcionalmente, solo las que cumplan `filtro`) hasta llamar a la función devuelta. */
+  /**
+   * Retiene las respuestas (opcionalmente, solo las que cumplan `filtro`) hasta llamar a la función devuelta.
+   * Esa función acepta `{ estado, cuerpo }` para que lo retenido termine en error en vez de responder normal.
+   */
   retener(funcion, filtro = () => true) {
     let soltar;
     const espera = new Promise((r) => { soltar = r; });
     const regla = { funcion, filtro, espera, veces: Infinity };
     this.reglas.push(regla);
-    return () => { this.reglas = this.reglas.filter((r) => r !== regla); soltar(); };
+    return (falla) => { this.reglas = this.reglas.filter((r) => r !== regla); soltar(falla); };
   }
   de(funcion) { return this.pedidos.filter((p) => p.funcion === funcion); }
 
@@ -45,8 +48,10 @@ class Api {
     if (regla) {
       regla.veces -= 1;
       if (regla.corte) return route.abort("connectionrefused");
-      if (regla.espera) await regla.espera;
-      else return route.fulfill({ status: regla.estado, json: regla.cuerpo });
+      if (regla.espera) {
+        const falla = await regla.espera;
+        if (falla) return route.fulfill({ status: falla.estado, json: falla.cuerpo ?? { error: "SIMULADO" } });
+      } else return route.fulfill({ status: regla.estado, json: regla.cuerpo });
     }
     const r = await invocar(funcion, {
       metodo: pedido.method(), ruta: url.pathname, query, cuerpo: pedido.postData() ?? undefined, ip: this.ip, ahora: this.ahora,

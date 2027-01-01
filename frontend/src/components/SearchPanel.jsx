@@ -24,6 +24,9 @@ export default function SearchPanel({
   loadingMore,
   searching,
   busy,
+  ready = true,
+  loadError = false,
+  onRetry,
   finished,
   won = false,
   attemptsCount = 0,
@@ -279,7 +282,7 @@ export default function SearchPanel({
           {!finished && (
             <button
               onClick={handleTry}
-              disabled={!selected || busy}
+              disabled={!selected || busy || !ready}
               className="rounded-2xl border-2 border-b-[3px] border-indigo-500 bg-indigo-500 px-8 py-4 text-sm font-extrabold text-white hover:bg-indigo-600 hover:border-indigo-600 transition-all disabled:opacity-50 disabled:pointer-events-none w-full sm:w-auto active:translate-y-[2px] active:border-b-2 shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 min-w-[140px]"
             >
               {busy ? (
@@ -329,7 +332,7 @@ export default function SearchPanel({
             <ComboList
               items={results}
               onPick={handlePick}
-              disabled={busy || finished}
+              disabled={busy || finished || !ready}
               onScrollBottom={handleScrollBottom}
               loadingMore={loadingMore}
               searching={searching}
@@ -339,6 +342,22 @@ export default function SearchPanel({
           </div>
         )}
       </div>
+
+      {/* Sin onClose a propósito: no vence, es la salida de una carga fallida. */}
+      {loadError && (
+        <div className="mt-4">
+          <Toast kind="error" title={t("game.error_title")}>
+            {t("game.meta_error")}{" "}
+            <button
+              type="button"
+              onClick={onRetry}
+              className="ml-2 rounded-lg border border-white/40 px-3 py-1 text-xs font-bold text-white hover:bg-white/20"
+            >
+              {t("game.retry")}
+            </button>
+          </Toast>
+        </div>
+      )}
 
       {error && (
         <div className="mb-4">

@@ -57,6 +57,10 @@ export default function App() {
     dayKey,
     state,
     busy,
+    ready,
+    loadError,
+    retryLoad,
+    savedRevision,
     error,
     setError,
     canReveal,
@@ -65,7 +69,7 @@ export default function App() {
     nextInfinite,
   } = useGameState(t, addToast, clearToasts);
 
-  const { stats, recordGame } = useStats(mode);
+  const { stats, recordGame } = useStats(mode, savedRevision);
   const { localMetrics, recentMetricEvents } = useLocalMetrics();
 
   useEffect(() => {
@@ -137,7 +141,7 @@ export default function App() {
 
   const missionStatusByMode = useMemo(
     () => computeStatusesByMode(missionDayKey, DAILY_MODE_IDS),
-    [missionDayKey, state.attempts.length, state.finished, state.won]
+    [missionDayKey, state.attempts.length, state.finished, state.won, savedRevision]
   );
 
   const missionProgress = useMemo(
@@ -147,7 +151,7 @@ export default function App() {
 
   const globalStreak = useMemo(
     () => computeGlobalStreak(DAILY_MODE_IDS),
-    [state.finished, mode, dayKey]
+    [state.finished, mode, dayKey, savedRevision]
   );
 
   const postGameAction = useMemo(() => {
@@ -179,7 +183,7 @@ export default function App() {
     };
   }, [lastMode, missionStatusByMode, mode, state.finished, t]);
 
-  const silhouetteStatus = useMemo(() => getSilhouetteStatus(missionDayKey), [missionDayKey, state.finished]);
+  const silhouetteStatus = useMemo(() => getSilhouetteStatus(missionDayKey), [missionDayKey, state.finished, savedRevision]);
   const dailyGameStatuses = useMemo(() => {
     const guessClassic = missionStatusByMode?.classic;
     return {
@@ -348,6 +352,9 @@ export default function App() {
               loadingMore={loadingMore}
               searching={searching}
               busy={busy}
+              ready={ready}
+              loadError={loadError}
+              onRetry={retryLoad}
               finished={state.finished}
               won={state.won}
               attemptsCount={state.attempts.length}

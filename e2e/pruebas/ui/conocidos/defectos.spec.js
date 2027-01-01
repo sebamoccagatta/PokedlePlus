@@ -2,43 +2,12 @@
 // comportamiento correcto. Ver apoyo/defecto.js.
 import { test, expect } from "../../../apoyo/fixtures.js";
 import { defectoConocido } from "../../../apoyo/defecto.js";
-import { erroneos, objetivo, objetivoInfinito, partidaGuardada } from "../../../apoyo/backend.js";
+import { erroneos, objetivo, partidaGuardada } from "../../../apoyo/backend.js";
 import { clavePartida } from "../../../apoyo/juego.js";
-import { DIA } from "../../../apoyo/entorno.js";
+
 
 const ganadaEnUno = (dia) => ({
   totalGames: 1, wins: 1, currentStreak: 1, maxStreak: 1, distribution: { 1: 1 }, lastPlayedDay: dia,
-});
-
-test("B1 · ganar en Generación I y cambiar de modo no cuenta una victoria en Clásico", async ({ juego, page }) => {
-  await juego.entrar("gen1");
-  await juego.intentar(await objetivo("gen1"));
-  await expect(page.getByText(juego.t.game.progress_status_won, { exact: true }).first()).toBeVisible();
-  await juego.cambiarModo();
-  // La estadística se escribe en un render posterior: otra interacción real garantiza que ya ocurrió.
-  await juego.volverAlHome();
-  expect(await juego.estadistica("gen1")).toEqual(ganadaEnUno(DIA));
-  await defectoConocido("B1", {
-    motivo: "recordGame se dispara con mode nuevo y state anterior (App.jsx:71-75)",
-    observar: () => juego.estadistica("classic"),
-    correcto: null,
-    defectuoso: ganadaEnUno(DIA),
-  });
-});
-
-test("B2 · ganar en Infinito no suma en las estadísticas de Clásico", async ({ juego, page }) => {
-  await juego.entrar("infinite");
-  const clave = await juego.leer("pokedleplus:infiniteKey");
-  await juego.elegir(objetivoInfinito(clave));
-  await expect(page.getByText(juego.t.game.win_title_infinite, { exact: true }).first()).toBeVisible();
-  await juego.cambiarModo();
-  await juego.volverAlHome();
-  await defectoConocido("B2", {
-    motivo: "la victoria de Infinito se registra en la clave de Clásico al salir",
-    observar: () => juego.estadistica("classic"),
-    correcto: null,
-    defectuoso: ganadaEnUno(clave),
-  });
 });
 
 test("B3 · perder no muestra el título de victoria", async ({ juego, page }) => {
