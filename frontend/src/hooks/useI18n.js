@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 
 const STORAGE_KEY = "pokedleplus:locale";
 
+import { getText, setText } from "../utils/persistence.js";
 import es from "../locales/es.json";
 import en from "../locales/en.json";
 
@@ -17,7 +18,7 @@ function detectBrowserLanguage() {
 
 export function useI18n() {
   const [locale, setLocaleState] = useState(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = getText(STORAGE_KEY);
     if (stored && locales[stored]) {
       return stored;
     }
@@ -25,7 +26,7 @@ export function useI18n() {
   });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, locale);
+    setText(STORAGE_KEY, locale);
   }, [locale]);
 
   const translations = useMemo(() => locales[locale], [locale]);

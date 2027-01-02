@@ -152,9 +152,17 @@ export class Juego {
   // --- Silueta ------------------------------------------------------------------------------
   async abrirSilueta() {
     await this.abrir();
+    await this.entrarSilueta();
+  }
+  /** Desde el Home, sin recargar la página. */
+  async entrarSilueta() {
     await this.page.getByRole("button", { name: `${this.t.home.daily_games.silhouette_title} · ${this.t.home.daily_games.play_now}` }).click();
     await expect(this.page.getByRole("heading", { name: this.t.silhouette.title })).toBeVisible();
     await expect(this.imagenSilueta()).toBeVisible();
+  }
+  async salirDeSilueta() {
+    await this.page.getByRole("button", { name: `← ${this.t.silhouette.back_home}` }).click();
+    await expect(this.page.getByRole("heading", { name: "Pokedle+", exact: true })).toBeVisible();
   }
   imagenSilueta() { return this.page.locator("img.absolute.inset-0"); }
   intentosSilueta() { return this.page.locator("li"); }

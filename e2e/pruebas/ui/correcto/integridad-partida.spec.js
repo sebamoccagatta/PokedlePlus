@@ -1,5 +1,6 @@
 // N2, N3 y N4: cada carga y cada intento pertenecen a la partida (variante + desafío) que los originó.
 // Nada se serializa: los pedidos quedan retenidos y se sueltan en el orden que cada caso necesita.
+import { enEspera, tomarCandado } from "../../../apoyo/almacen.js";
 import { test, expect } from "../../../apoyo/fixtures.js";
 import { erroneos, objetivo, objetivoInfinito, partidaGuardada } from "../../../apoyo/backend.js";
 import { clavePartida } from "../../../apoyo/juego.js";
@@ -613,14 +614,19 @@ test.describe("Operaciones tardías: bloqueo, persistencia y fecha", () => {
     for (const [k, v] of Object.entries(historicas)) expect(await page.evaluate((x) => localStorage.getItem(x), k), k).toBe(v);
   });
 
-  test("Infinito resuelve y guarda dentro del mismo click: no puede quedar en vuelo", async ({ juego, page }) => {
+  test("Infinito: salir mientras espera para guardar no pierde la victoria ni su conteo", async ({ juego, page }) => {
     await juego.entrar("infinite");
     const clave = await juego.leer("pokedleplus:infiniteKey");
     const meta = objetivoInfinito(clave);
-    await juego.buscar(meta);
-    // Todo ocurre en una sola tarea: si hubiera una espera intermedia, todavía no estaría guardado.
-    const guardada = await juego.opcion(meta).evaluate((boton, k) => { boton.click(); return localStorage.getItem(k); }, clavePartida("infinite", clave));
-    expect(ids(JSON.parse(guardada))).toEqual([meta.id]);
+    const soltar = await tomarCandado(page, "infinite", clave);
+    await juego.elegir(meta);
+    await expect.poll(() => enEspera(page, "infinite", clave)).toBe(1);
+    await juego.cambiarModo();
+    await juego.elegirModo("gen2");
+    await soltar();
+    await expect.poll(async () => ids(await juego.partida("infinite", clave))).toEqual([meta.id]);
+    await expect.poll(() => juego.estadistica("infinite")).toMatchObject({ totalGames: 1, wins: 1 });
+    await expect(juego.filas).toHaveCount(0);
   });
 
   test("los suscriptores de game-saved no se acumulan al navegar", async ({ juego, page }) => {

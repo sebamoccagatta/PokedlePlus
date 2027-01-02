@@ -168,6 +168,7 @@
     "scroll_more": "Scroll para cargar mas",
     "meta_error": "No se pudo cargar la meta del juego.",
     "retry": "Reintentar",
+    "save_error": "No pudimos guardar este avance en el dispositivo. Si cerrás la página se puede perder.",
     "search_error": "Fallo la busqueda.",
     "win_title": "¡Ganaste!",
     "win_message": "Volvé mañana para un nuevo Pokémon.",

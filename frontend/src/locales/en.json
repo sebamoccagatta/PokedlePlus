@@ -168,6 +168,7 @@
     "scroll_more": "Scroll to load more",
     "meta_error": "Could not load game metadata.",
     "retry": "Retry",
+    "save_error": "We could not save this progress on your device. It may be lost if you close the page.",
     "search_error": "Search failed.",
     "win_title": "You won!",
     "win_message": "Come back tomorrow for a new Pokemon.",

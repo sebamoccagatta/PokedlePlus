@@ -1,4 +1,5 @@
 import { getMaxAttempts } from "../constants/game.js";
+import { readJson } from "./persistence.js";
 
 export const DAILY_MODE_IDS = [
   "classic",
@@ -13,29 +14,14 @@ export const DAILY_MODE_IDS = [
   "gen9",
 ];
 
-function safeParse(json) {
-  try {
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * Solo cuenta la clave con día y variante. Las anteriores (`pokedleplus:v1:{día}` y `pokedle_state_v1`) se
+ * conservan pero no se leen: la primera es de otro desafío (el objetivo se elegía sin la variante) y la
+ * segunda no tiene ni día ni variante.
+ */
 export function readModeStateForDay(dayKey, modeId) {
   if (!dayKey) return null;
-
-  const keys = [
-    `pokedleplus:v1:${dayKey}:${modeId}`,
-    `pokedleplus:v1:${dayKey}`,
-    "pokedle_state_v1",
-  ];
-
-  for (const key of keys) {
-    const parsed = safeParse(localStorage.getItem(key));
-    if (parsed && typeof parsed === "object") return parsed;
-  }
-
-  return null;
+  return readJson(`pokedleplus:v1:${dayKey}:${modeId}`).value;
 }
 
 export function getModeStatus(dayKey, modeId) {
@@ -56,8 +42,7 @@ export function getModeStatus(dayKey, modeId) {
 
 export function getSilhouetteStatus(dayKey) {
   if (!dayKey) return { attempts: 0, won: false, played: false, lost: false };
-  const key = `pokedleplus:v1:${dayKey}:silhouette`;
-  const state = safeParse(localStorage.getItem(key));
+  const state = readModeStateForDay(dayKey, "silhouette");
   const attempts = Array.isArray(state?.attempts) ? state.attempts.length : 0;
   const won = Boolean(state?.won);
   const finished = Boolean(state?.finished);
@@ -113,8 +98,8 @@ export function getRecommendedMode(statusByMode, lastMode, modeIds = DAILY_MODE_
 }
 
 function readModeStats(modeId) {
-  const parsed = safeParse(localStorage.getItem(`pokedleplus:stats:${modeId}`));
-  if (!parsed || typeof parsed !== "object") {
+  const parsed = readJson(`pokedleplus:stats:${modeId}`).value;
+  if (!parsed) {
     return { currentStreak: 0, maxStreak: 0 };
   }
 

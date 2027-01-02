@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGuess, apiMeta, apiSilhouetteTarget } from "../api.js";
 import { usePokemonSearch } from "../hooks/usePokemonSearch.js";
+import { commitProgress, parseProgress, readProgress, settleProgress } from "../utils/gameProgress.js";
+import { updateJson } from "../utils/persistence.js";
 import ComboList from "./ComboList.jsx";
 
 const SILHOUETTE_MODE_ID = "silhouette";
@@ -20,33 +22,38 @@ function storageKey(dayKey) {
   return `pokedleplus:v1:${dayKey}:${SILHOUETTE_MODE_ID}`;
 }
 
-function readState(dayKey) {
-  if (!dayKey) return { dayKey: "", attempts: [], stage: 1, finished: false, won: false, target: null, finishedReason: null };
-  try {
-    const raw = localStorage.getItem(storageKey(dayKey));
-    if (!raw) return { dayKey, attempts: [], stage: 1, finished: false, won: false, target: null, finishedReason: null };
-    const parsed = JSON.parse(raw);
-    const attempts = Array.isArray(parsed?.attempts) ? parsed.attempts : [];
-    const won = Boolean(parsed?.won);
-    const finished = Boolean(parsed?.finished);
-    const stage = Math.min(MAX_STAGES, Math.max(1, Number(parsed?.stage) || 1));
-    const target = parsed?.target && typeof parsed.target === "object"
-      ? {
-          id: Number(parsed.target.id) || null,
-          name: String(parsed.target.name || ""),
-          sprite: typeof parsed.target.sprite === "string" ? parsed.target.sprite : "",
-        }
-      : null;
-    const finishedReason = typeof parsed?.finishedReason === "string" ? parsed.finishedReason : null;
-    return { dayKey, attempts, stage, finished, won, target, finishedReason };
-  } catch {
-    return { dayKey, attempts: [], stage: 1, finished: false, won: false, target: null, finishedReason: null };
-  }
+// Intentos respondidos que no se pudieron guardar, por día. Fuera del componente: sobreviven a salir de Silueta,
+// no a cerrar la pestaña.
+const unsavedByDay = new Map();
+const unsavedOf = (dayKey) => unsavedByDay.get(dayKey) ?? [];
+// Se emite cuando termina un guardado de una Silueta que ya no es la que está en pantalla.
+const SETTLED_EVENT = "pokedleplus:silhouette-settled";
+
+const EMPTY_STATE = { dayKey: "", attempts: [], stage: 1, finished: false, won: false, target: null, finishedReason: null };
+
+const toProgress = (raw) => parseProgress({ ...raw, attempts: Array.isArray(raw?.attempts) ? [...raw.attempts].reverse() : [] }, MAX_STAGES);
+
+// Silueta guarda los intentos del más viejo al más nuevo; la etapa sale de los fallos.
+function toState(dayKey, { attempts, finished, won }, target) {
+  const misses = attempts.filter((a) => !a.isCorrect).length;
+  return {
+    dayKey,
+    attempts: [...attempts].reverse(),
+    stage: Math.min(MAX_STAGES, 1 + misses),
+    finished,
+    won,
+    target,
+    finishedReason: won ? "won" : finished ? "lost" : null,
+  };
 }
 
-function writeState(next) {
-  if (!next?.dayKey) return;
-  localStorage.setItem(storageKey(next.dayKey), JSON.stringify(next));
+function silhouetteEntry(dayKey, target) {
+  return {
+    key: storageKey(dayKey),
+    max: MAX_STAGES,
+    parse: toProgress,
+    build: (progress, raw) => toState(dayKey, progress, target ?? normalizeTarget(raw?.target)),
+  };
 }
 
 function normalizeTarget(rawTarget) {
@@ -62,10 +69,78 @@ export default function SilhouetteGame({ t, addToast, onBackHome, onChooseMode }
   const [dayKey, setDayKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [state, setState] = useState({ dayKey: "", attempts: [], stage: 1, finished: false, won: false, target: null, finishedReason: null });
+  const [state, setState] = useState(EMPTY_STATE);
+  const [saveError, setSaveError] = useState(false);
+  // Copia para las operaciones asíncronas.
+  const gameRef = useRef({ dayKey: "", confirmed: null, target: null });
+  const mountedRef = useRef(false);
 
   const { q, selected, results, hasMore, loadingMore, searching, handleQueryChange, handlePick, handleScrollBottom } =
     usePokemonSearch("classic", t, setError);
+
+  const show = useCallback((progress) => {
+    const { dayKey, target } = gameRef.current;
+    setState(toState(dayKey, progress, target));
+  }, []);
+
+  /** Guarda lo pendiente, más `attempt` si hay, sobre lo que esté guardado en ese momento. */
+  const commit = useCallback(async (attempt = null, game = gameRef.current) => {
+    const written = [...unsavedOf(game.dayKey), ...(attempt ? [attempt] : [])];
+    const entry = silhouetteEntry(game.dayKey, game.target);
+    const result = await commitProgress(entry, game.confirmed, written);
+    const current = { confirmed: game.confirmed, unsaved: unsavedOf(game.dayKey) };
+    const settled = settleProgress(entry, result, current, written);
+    unsavedByDay.set(game.dayKey, settled.unsaved);
+    game.confirmed = settled.confirmed;
+    if (mountedRef.current && gameRef.current === game) {
+      setSaveError(!settled.synced);
+      show(settled.progress);
+      if (result.saved && settled.stale) commit();
+    } else {
+      // Se salió de Silueta, y quizás se volvió: la que esté en pantalla tiene que releer.
+      window.dispatchEvent(new Event(SETTLED_EVENT));
+    }
+    return result;
+  }, [show]);
+
+  /** Lleva a la pantalla lo que haya guardado otra pestaña, y repone lo que haya pisado. */
+  const sync = useCallback(() => {
+    const game = gameRef.current;
+    if (!game.dayKey) return null;
+    const unsaved = unsavedOf(game.dayKey);
+    const read = readProgress(silhouetteEntry(game.dayKey, game.target), game.confirmed, unsaved);
+    game.confirmed = read.confirmed;
+    game.target = game.target ?? normalizeTarget(read.raw?.target);
+    show(read.progress);
+    if (unsaved.length > 0) setSaveError(true);
+    // Si la clave no está o no se puede leer, no se escribe por cuenta propia: pudo borrarla la persona.
+    if (read.status === "ok" && (read.stale || unsaved.length > 0)) commit();
+    return read;
+  }, [commit, show]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (event) => {
+      if (event.key === null || event.key === storageKey(gameRef.current.dayKey)) sync();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener(SETTLED_EVENT, sync);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(SETTLED_EVENT, sync);
+    };
+  }, [sync]);
 
   useEffect(() => {
     let mounted = true;
@@ -73,22 +148,28 @@ export default function SilhouetteGame({ t, addToast, onBackHome, onChooseMode }
       .then((meta) => {
         if (!mounted) return;
         const key = meta?.dayKey || "";
-        const persistedState = readState(key);
+        const unsaved = unsavedOf(key);
+        const read = readProgress(silhouetteEntry(key, null), null, unsaved);
+        // No se pudo leer: puede haber una partida guardada, no se la trata como vacía.
+        if (read.status === "failed") throw new Error("storage_read_failed");
+        const target = normalizeTarget(read.raw?.target);
+        gameRef.current = { dayKey: key, confirmed: read.confirmed, target };
         setDayKey(key);
-        setState(persistedState);
+        show(read.progress);
+        if (unsaved.length > 0) commit();
 
-        if (!persistedState?.target?.sprite) {
+        if (!target?.sprite) {
           apiSilhouetteTarget(key, "classic")
             .then((data) => {
-              if (!mounted) return;
+              const game = gameRef.current;
+              if (!mounted || game.dayKey !== key || game.target?.sprite) return;
               const hydratedTarget = normalizeTarget(data?.target);
               if (!hydratedTarget?.sprite) return;
-              setState((prev) => {
-                if (prev.dayKey !== key || prev?.target?.sprite) return prev;
-                const next = { ...prev, target: hydratedTarget };
-                writeState(next);
-                return next;
-              });
+              game.target = hydratedTarget;
+              setState((prev) => ({ ...prev, target: hydratedTarget }));
+              updateJson(storageKey(key), (raw) =>
+                raw?.target?.sprite ? undefined : toState(key, toProgress(raw), hydratedTarget),
+              );
             })
             .catch(() => {});
         }
@@ -101,15 +182,20 @@ export default function SilhouetteGame({ t, addToast, onBackHome, onChooseMode }
     return () => {
       mounted = false;
     };
-  }, [t]);
+  }, [t, show, commit]);
 
   const canTry = selected && !busy && !state.finished;
 
   const onTry = async () => {
     if (!selected || !dayKey) return;
-    if (state.finished) return;
-    if (state.attempts.some((attempt) => attempt.id === selected.id)) {
+    // Otra pestaña pudo avanzar sin que haya llegado el aviso.
+    const current = sync()?.progress ?? state;
+    const game = gameRef.current;
+    if (current.finished) return;
+    const notifyRepeated = () =>
       addToast({ kind: "info", title: t("silhouette.already_tried_title"), message: t("silhouette.already_tried_message") });
+    if (current.attempts.some((attempt) => attempt.id === selected.id)) {
+      notifyRepeated();
       return;
     }
 
@@ -119,28 +205,19 @@ export default function SilhouetteGame({ t, addToast, onBackHome, onChooseMode }
       const guess = await apiGuess(selected.id, dayKey, "classic");
       const isCorrect = Boolean(guess?.comparison?.isCorrect);
       const target = normalizeTarget(guess?.target);
-      const nextAttempts = [
-        ...state.attempts,
-        {
-          id: selected.id,
-          name: selected.name,
-          isCorrect,
-          sprite: typeof selected?.sprite === "string" ? selected.sprite : "",
-        },
-      ];
-      const nextStage = isCorrect ? state.stage : Math.min(MAX_STAGES, state.stage + 1);
-      const isLose = !isCorrect && nextAttempts.length >= MAX_STAGES;
-      const next = {
-        dayKey,
-        attempts: nextAttempts,
-        stage: nextStage,
-        finished: isCorrect || isLose,
-        won: isCorrect,
-        target,
-        finishedReason: isCorrect ? "won" : isLose ? "lost" : null,
-      };
-      setState(next);
-      writeState(next);
+      if (target) game.target = target;
+      const { progress, accepted } = await commit({
+        id: selected.id,
+        name: selected.name,
+        isCorrect,
+        sprite: typeof selected?.sprite === "string" ? selected.sprite : "",
+      }, game);
+      if (!accepted) {
+        if (!progress.finished) notifyRepeated();
+        return;
+      }
+      const isLose = progress.finished && !progress.won;
+      const nextStage = toState(dayKey, progress, target).stage;
 
       if (isCorrect) {
         addToast({ kind: "success", title: t("silhouette.win_title"), message: t("silhouette.win_message") });
@@ -307,6 +384,14 @@ export default function SilhouetteGame({ t, addToast, onBackHome, onChooseMode }
           </div>
 
           {error && <p className="mt-3 text-sm text-rose-400">{error}</p>}
+          {saveError && (
+            <p role="alert" className="mt-3 text-sm text-rose-400">
+              {t("game.save_error")}{" "}
+              <button type="button" onClick={() => commit()} className="font-bold underline">
+                {t("game.retry")}
+              </button>
+            </p>
+          )}
 
           {state.finished && (
             <div className={`mt-4 rounded-2xl border p-4 ${state.won ? "border-emerald-400/30 bg-emerald-500/10" : "border-rose-400/30 bg-rose-500/10"}`}>
