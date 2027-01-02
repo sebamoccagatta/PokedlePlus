@@ -73,7 +73,6 @@ Los pasos de prueba del workflow tardan unos 4 minutos con 4 CPU, sin contar la 
 | B7 | idem (viewport 375) | Cabeceras y filas de Clásico desfasadas: crece de 12 px (tercera columna) a 82 px (última). |
 | B8 | idem | Compartir desde Estadísticas con partida en curso dice "Perdido". |
 | B9 | `pruebas/logica/conocidos/compartir.spec.js` | Flechas compartidas inversas a las de pantalla. |
-| B10 | `ui/conocidos/defectos.spec.js` | La racha del encabezado queda en 0 justo después de ganar. |
 | I1 | `pruebas/logica/conocidos/integridad.spec.js` | `guess` devuelve `target` (id, nombre y sprite) en cada intento. |
 | I2 | idem | `guess` y `silhouette-target` aceptan fechas futuras. |
 | I3 | idem | `silhouette-target` entrega nombre e id antes de terminar la partida. |
@@ -81,7 +80,6 @@ Los pasos de prueba del workflow tardan unos 4 minutos con 4 CPU, sin contar la 
 | I5 | idem | `silhouette-target` y `pokemon` no limitan pedidos por IP. |
 | I7 | idem | Los 500 devuelven el mensaje interno de la base al cliente. |
 | I6 | `ui/conocidos/variantes.spec.js` | Silueta expone el nombre en `alt` y en localStorage desde la etapa 1. |
-| N6 | `ui/conocidos/orden-de-racha.spec.js` | Un resultado de un día anterior al último contado suma totales y distribución, pero no reordena la racha. |
 
 ### Cobertura pendiente
 
@@ -143,11 +141,10 @@ Entre pestañas, ver "Persistencia entre pestañas (Fase 1B)".
 
 ### Contabilización de resultados
 
-- Hay una sola función, `recordGameResult(modo, día, ganada, intentos)` en `useStats.js`. En pantalla la llama `App`; fuera de pantalla, `useGameState` con la identidad de la partida. Nunca las dos para el mismo guardado.
-- No repite `lastPlayedDay` de la variante, que está guardado: reabrir o recargar no vuelve a contar. El formato de las estadísticas no cambió.
-- Un día anterior al último contado suma, pero no mueve la racha ni `lastPlayedDay` (N6).
-- Leer y escribir la estadística es una sola operación entre pestañas. Solo contabiliza la pestaña que terminó la partida, o la que la abre ya terminada.
-- **No es idempotencia general**: solo se recuerda el último día contado. Registrar A, B y otra vez A suma A dos veces (1C).
+- Hay una sola función, `recordGameResult(modo, id, ganada, intentos)`, y solo la llama `useGameState`, con la identidad de la partida, esté o no en pantalla.
+- Qué se cuenta, en qué orden y con qué formato se guarda: ver "Estadísticas (Fase 1C)".
+- Leer y escribir la estadística es una sola operación entre pestañas. Contabiliza la pestaña que terminó la partida, la que la abre ya terminada o, si faltó, cualquiera que recupere lo pendiente.
+- La idempotencia por identidad completa se resolvió en la Fase 1C: A, B, A, B cuenta dos partidas.
 
 Si falla un intento de otra variante, no se avisa: al volver, el Pokémon no figura y se puede repetir.
 
@@ -173,7 +170,7 @@ Qué se garantiza y qué no:
 - Con Web Locks (Chrome 69, Firefox 96, Safari 15.4; requiere HTTPS) no hay dos escrituras superpuestas de la misma clave. Si una pestaña se cierra, el navegador libera su candado.
 - La especificación no asegura que `localStorage` esté al día en otro proceso al conseguir el candado. En Chromium no se observó ninguna pérdida; si ocurriera, la regla 3 lo repara mientras siga abierta la pestaña que lo había guardado.
 - Sin Web Locks no hay exclusión mutua: solo la regla 3.
-- **Dos finales incompatibles** (victoria y derrota de la misma partida) no pueden salir de dos pestañas coordinadas que leen lo guardado al día. Sí de un escritor sin coordinar: una pestaña con la versión anterior, una lectura atrasada, o dos procesos sin Web Locks. Lo guardado no dice cuándo ni quién la terminó, así que **no se garantiza que quede el primero**: queda el último que se escribió, sea cual sea. Todas las pestañas convergen a ese y ninguna lo reescribe. La estadística conserva el que se contó primero ese día, así que puede no coincidir con la partida guardada (1C).
+- **Dos finales incompatibles** (victoria y derrota de la misma partida) no pueden salir de dos pestañas coordinadas que leen lo guardado al día. Sí de un escritor sin coordinar: una pestaña con la versión anterior, una lectura atrasada, o dos procesos sin Web Locks. Lo guardado no dice cuándo ni quién la terminó, así que **no se garantiza que quede el primero**: queda el último que se escribió, sea cual sea. Todas las pestañas convergen a ese y ninguna lo reescribe. La estadística sigue a la partida guardada: si cambia el final de una partida ya registrada, se corrige en lugar de sumar otra (1C).
 - **Clave desaparecida**: no se puede distinguir un borrado de la persona de una lectura inconsistente, así que no se restaura por cuenta propia. Lo jugado sigue en pantalla; se vuelve a guardar completo con el próximo intento o con "Reintentar", y se pierde al recargar si no se hace ninguna de las dos.
 - Lo pendiente de un día no se guarda si se entra recién al día siguiente: queda en memoria sin mostrarse.
 - La regla 3 no alcanza a las estadísticas: son contadores y no se pueden combinar.
@@ -195,10 +192,43 @@ Qué se garantiza y qué no:
 - `frontend/src/storage.js` (formato sin `won`, con borrado de días viejos) no lo importa ningún archivo desde que existe en el historial revisado.
 - Los límites de intentos cambiaron (sin límite, 15, 20, 30 y por variante). Una partida abierta que supera el límite actual se cierra como perdida sin recortar intentos.
 
+## Estadísticas (Fase 1C)
+
+Resueltos: N6 (orden cronológico de la racha) y B10 (la racha del encabezado se actualiza al ganar). Pruebas: `correcto/estadisticas.spec.js` (lógica) y `correcto/integridad-estadisticas.spec.js` (navegador).
+
+Diseño (`frontend/src/utils/statistics.js`):
+
+- Cada variante guarda `pokedleplus:stats:{modo}:results` con `{ base, before, results }`. `base` son los contadores que había al empezar el registro; `before` son las partidas que ya estaban terminadas y no se cuentan de nuevo; `results` tiene una entrada por identidad: `{ id, won, attempts }`, donde `id` es la fecha del desafío o la clave de Infinito.
+- Totales, victorias, distribución y rachas se **derivan** del registro. `pokedleplus:stats:{modo}` se sigue escribiendo con el formato de siempre para las versiones anteriores, pero no es la fuente de verdad.
+- Variantes diarias: se ordenan por fecha. Infinito: por orden de registro, porque sus claves no tienen fecha (no se inventan).
+- Un resultado anterior al último día de la base histórica suma, pero no mueve la racha ni `lastPlayedDay`. Entre resultados ya registrados sí se reordena por fecha.
+- Escrituras bajo `lock:pokedleplus:stats:{modo}` (Web Locks, como en Fase 1B). Sin Web Locks no hay exclusión entre pestañas.
+- Recuperación: al abrir la app, al volver a primer plano y al recibir un cambio de otra pestaña se contabilizan las partidas terminadas guardadas que falten (`syncStats`). Así un corte entre guardar y contar se repara al abrir, sin reabrir la variante.
+- Transición: el registro nace con la base tal cual estaba. No se recuentan partidas históricas: las que ya estaban terminadas quedan en `before`. Excepción: si no hay ni registro ni copia, esa variante nunca contó nada (contar siempre creó la copia y ninguna versión la borra), y se recuperan las partidas posteriores al 2026-01-27, cuando aparecieron las estadísticas, y las de Infinito, que es posterior. Las de ese día o antes no se reconstruyen.
+- Si una versión anterior escribe la copia con más partidas que el registro, primero se suman con identidad las partidas guardadas que falten, y solo lo que siga sobrando pasa a `base` sin identidad. Su racha se toma solo si su último día es posterior a todo lo registrado.
+- El modal de estadísticas se relee al abrirse. Así no depende de que haya llegado un aviso.
+
+Garantías:
+
+- Una partida se cuenta una vez por identidad: aunque llegue tarde, se reabra, se recargue o la cuenten dos pestañas.
+- Las rachas de las variantes diarias siguen el orden de la fecha, no el de llegada.
+- Lo que se muestra de la racha global (encabezado, resumen y texto compartido) coincide con lo registrado.
+
+Límites (no son garantías):
+
+- Sin historial completo: las partidas anteriores a la transición que no quedaron registradas no se pueden reconstruir. No se corrigen estadísticas históricas contaminadas sin evidencia.
+- Si dos finales incompatibles de una misma partida los escriben escritores no coordinados, la estadística sigue a la partida guardada (la fuente de verdad), no a un contador acumulado: la partida y la estadística quedan alineadas tras la reconciliación.
+- Infinito no tiene orden cronológico: su racha sigue el orden de registro.
+- Si una versión anterior cuenta una partida sin guardarla y a la vez falta contar otra guardada, no se distinguen: se cuenta la guardada.
+- Si se recuperan varias partidas de Infinito juntas, los totales son exactos, pero la racha sigue el orden de sus claves, no el real.
+- Una versión anterior que cuente dos veces el mismo día viejo suma de más: su copia no dice qué partidas incluye.
+- El registro crece una entrada por partida. Borrar solo `pokedleplus:stats:{modo}` no borra las estadísticas.
+- La copia que ven las versiones anteriores puede quedar atrás del registro; la app converge hacia el registro, no la copia.
+
+Cómo se prueba la concurrencia: leer y escribir el registro es código síncrono, así que ninguna demora con promesas se mete en el medio. `pausarAlEscribir` frena el hilo de una pestaña con un pedido síncrono, entre la lectura y la escritura, mientras otra contabiliza. Las pestañas no reciben avisos: si no, `syncStats` repondría lo perdido y la falta del candado no se vería.
+
 ## Orden de trabajo siguiente (sin implementar)
 
-**Fase 1C: integridad de estadísticas**
+**Fase 1C: resuelta.** Ver "Estadísticas (Fase 1C)".
 
-- Idempotencia por identidad completa de la partida, orden de la racha (N6) y B10.
-- Reconciliar partidas terminadas con estadísticas: si la pestaña se cierra entre guardar la partida y contarla, solo se recupera al reabrirla el mismo día.
-- Conservar totales, distribución y rachas existentes. `updateJson` sirve para hacerlo bajo el mismo candado.
+**Fase 2**: fuera de alcance de esta red.

@@ -315,11 +315,11 @@ test.describe("estadísticas", () => {
   });
 });
 
-// Límite conocido que pertenece a la Fase 1C: la deduplicación solo recuerda el último día contado.
-test("la deduplicación no es histórica: A, B, A vuelve a sumar A", async () => {
+// Era un límite de la Fase 1B: solo se recordaba el último día contado. El resto está en estadisticas.spec.js.
+test("la deduplicación es por partida: A, B, A, B suma dos", async () => {
   const mapa = new Map();
   poner("localStorage", { getItem: (k) => mapa.get(k) ?? null, setItem: (k, v) => mapa.set(k, v) });
   const totales = [];
   for (const dia of ["2026-03-09", "2026-03-10", "2026-03-09", "2026-03-10"]) totales.push((await recordGameResult("gen1", dia, true, 1)).wins);
-  expect(totales).toEqual([1, 2, 3, 3]);
+  expect(totales).toEqual([1, 2, 2, 2]);
 });

@@ -1,5 +1,6 @@
 import { getMaxAttempts } from "../constants/game.js";
 import { readJson } from "./persistence.js";
+import { readStats } from "./statistics.js";
 
 export const DAILY_MODE_IDS = [
   "classic",
@@ -97,25 +98,13 @@ export function getRecommendedMode(statusByMode, lastMode, modeIds = DAILY_MODE_
   return { modeId: fallback, intent: "play" };
 }
 
-function readModeStats(modeId) {
-  const parsed = readJson(`pokedleplus:stats:${modeId}`).value;
-  if (!parsed) {
-    return { currentStreak: 0, maxStreak: 0 };
-  }
-
-  return {
-    currentStreak: Number(parsed.currentStreak) || 0,
-    maxStreak: Number(parsed.maxStreak) || 0,
-  };
-}
-
 export function computeGlobalStreak(modeIds = DAILY_MODE_IDS) {
   return modeIds.reduce(
     (acc, modeId) => {
-      const stats = readModeStats(modeId);
+      const stats = readStats(modeId);
       return {
-        current: Math.max(acc.current, stats.currentStreak),
-        best: Math.max(acc.best, stats.maxStreak),
+        current: Math.max(acc.current, stats?.currentStreak ?? 0),
+        best: Math.max(acc.best, stats?.maxStreak ?? 0),
       };
     },
     { current: 0, best: 0 },
