@@ -4,7 +4,7 @@ import { test, expect } from "../../../apoyo/fixtures.js";
 import { erroneos, objetivo, objetivoInfinito, partidaGuardada } from "../../../apoyo/backend.js";
 import { Juego, clavePartida, claveStats } from "../../../apoyo/juego.js";
 import { AHORA, DIA, DIA_SIGUIENTE, LIMITES } from "../../../apoyo/entorno.js";
-import { asentar, conEntregas, conFallos, despertar, enEspera, fallar, retenerEntrega, retenidas, sinCandados, tomarCandado } from "../../../apoyo/almacen.js";
+import { asentar, conEntregas, conFallos, despertar, enEspera, fallar, retenerEntrega, retenidas, sinApp, sinCandados, tomarCandado } from "../../../apoyo/almacen.js";
 
 const ids = (partida) => (partida?.attempts ?? []).map((a) => a.id);
 const deId = (p) => (r) => r.cuerpo?.guessId === p.id;
@@ -190,8 +190,7 @@ test.describe("otra pestaña guarda apenas se suelta el candado", () => {
     const [a, b] = await erroneos("gen1", 2);
     await conEntregas(juego.page);
     await juego.entrar("gen1");
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     const entregar = await guardadoSinEntregar(juego, a);
     const vieja = JSON.stringify(await partidaGuardada("gen1", [b]));
     await ajena.evaluate(([k, v]) => localStorage.setItem(k, v), [clavePartida("gen1"), vieja]);
@@ -203,13 +202,22 @@ test.describe("otra pestaña guarda apenas se suelta el candado", () => {
 
   test("la estadística más nueva no retrocede en pantalla", async ({ juego, api, context }) => {
     const otra = await dosPestanas(juego, api, context, "infinite", conEntregas);
+    const primera = await juego.leer("pokedleplus:infiniteKey");
+    // Sin avisos hasta retener la victoria: si la otra pestaña la recupera antes, su aviso sumaría más esperas.
+    await fallar(juego.page, { sorda: true });
+    await asentar(juego.page);
     const entregar = await retenerEntrega(juego.page, "pokedleplus:stats:");
-    await juego.elegir(objetivoInfinito(await juego.leer("pokedleplus:infiniteKey")));
+    await juego.elegir(objetivoInfinito(primera));
     await expect.poll(() => retenidas(juego.page)).toBe(1);
+    await asentar(otra.page);
+    expect(await juego.estadistica("infinite")).toEqual({ totalGames: 1, wins: 1, currentStreak: 1, maxStreak: 1, distribution: { 1: 1 }, lastPlayedDay: primera });
+    await fallar(juego.page, {});
     await otra.page.getByRole("button", { name: otra.t.game.new_game }).click();
     await expect(otra.filas).toHaveCount(0);
-    await otra.elegir(objetivoInfinito(await otra.leer("pokedleplus:infiniteKey")));
-    await expect.poll(async () => (await juego.stats("infinite")).totalGames).toBe(2);
+    const segunda = await otra.leer("pokedleplus:infiniteKey");
+    await otra.elegir(objetivoInfinito(segunda));
+    await expect.poll(() => juego.estadistica("infinite")).toEqual({ totalGames: 2, wins: 2, currentStreak: 2, maxStreak: 2, distribution: { 1: 2 }, lastPlayedDay: segunda });
+    expect((await juego.leer("pokedleplus:stats:infinite:results")).results.map((r) => r.id)).toEqual([primera, segunda]);
     await juego.vencerAvisos();
     await juego.abrirEstadisticas();
     const total = juego.page.locator("#stats-panel-summary .grid > div").first();
@@ -558,8 +566,7 @@ test.describe("reparación de una escritura obsoleta", () => {
     await juego.entrar("gen1");
     await juego.intentar(a);
     await juego.intentar(b);
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     // Como una pestaña con la versión anterior de la app: conocía solo `a` y agrega `c`.
     const vieja = JSON.stringify(await partidaGuardada("gen1", [a, c]));
     await ajena.evaluate(([k, v]) => localStorage.setItem(k, v), [clavePartida("gen1"), vieja]);
@@ -573,8 +580,7 @@ test.describe("reparación de una escritura obsoleta", () => {
     await juego.intentar(await objetivo("gen1"));
     const ganada = await juego.partida("gen1");
     await expect.poll(async () => (await juego.stats("gen1"))?.totalGames).toBe(1);
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     await ajena.evaluate(([k, v]) => localStorage.setItem(k, v), [clavePartida("gen1"), JSON.stringify(await partidaGuardada("gen1", [a]))]);
     await expect.poll(() => juego.partida("gen1")).toEqual(ganada);
     await expect(juego.resumen()).toBeVisible();
@@ -591,8 +597,7 @@ test.describe("la partida termina al reponer lo pisado", () => {
     await conEntregas(juego.page);
     await juego.sembrar({ [clavePartida("gen1")]: await partidaGuardada("gen1", previos) });
     await juego.entrar("gen1");
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     const escribir = (k, v) => ajena.evaluate(([clave, valor]) => localStorage.setItem(clave, valor), [k, JSON.stringify(v)]);
     const pisada = await partidaGuardada("gen1", [...previos, b]);
     return { a, escribir, pisar: () => escribir(clavePartida("gen1"), pisada) };
@@ -655,7 +660,7 @@ test.describe("la partida termina al reponer lo pisado", () => {
 
 test.describe("dos finales incompatibles por un escritor sin coordinar", () => {
   for (const [primero, segundo] of [["victoria", "derrota"], ["derrota", "victoria"]]) {
-    test(`${segundo} sobre ${primero}: todas las pestañas muestran lo guardado y no se vuelve a contar`, async ({ juego, api, context }) => {
+    test(`${segundo} sobre ${primero}: todas las pestañas muestran lo guardado, y la estadística lo sigue sin volver a contar`, async ({ juego, api, context }) => {
       const lista = await erroneos("gen1", LIMITES.gen1);
       const meta = await objetivo("gen1");
       const previos = lista.slice(0, -1);
@@ -665,22 +670,24 @@ test.describe("dos finales incompatibles por un escritor sin coordinar", () => {
       await juego.intentar(final[primero]);
       await expect(otra.resumen()).toBeVisible();
       await expect.poll(() => juego.estadistica("gen1")).toMatchObject({ totalGames: 1, wins: primero === "victoria" ? 1 : 0 });
-      const contado = await juego.stats("gen1");
-      const ajena = await context.newPage();
-      await ajena.goto("/");
+      const ajena = await sinApp(context);
       const pisada = { ...(await partidaGuardada("gen1", [...previos, final[segundo]])), finished: true, won: segundo === "victoria" };
       await ajena.evaluate(([k, v]) => localStorage.setItem(k, v), [clavePartida("gen1"), JSON.stringify(pisada)]);
       for (const j of [juego, otra]) { await expect(j.filas.first()).toContainText(final[segundo].name); await asentar(j.page); }
       expect(await juego.partida("gen1")).toEqual(pisada);
-      expect(await juego.stats("gen1")).toEqual(contado);
+      // Hasta la Fase 1B quedaba el que se contó primero, distinto de la partida guardada.
+      const gana = segundo === "victoria";
+      await expect.poll(() => juego.estadistica("gen1")).toEqual({
+        totalGames: 1, wins: gana ? 1 : 0, currentStreak: gana ? 1 : 0, maxStreak: gana ? 1 : 0,
+        distribution: gana ? { [LIMITES.gen1]: 1 } : {}, lastPlayedDay: DIA,
+      });
     });
   }
 });
 
 test.describe("clave eliminada con la partida abierta", () => {
   const borrar = async (context, clave) => {
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     await ajena.evaluate((k) => localStorage.removeItem(k), clave);
   };
 
@@ -812,8 +819,7 @@ test.describe("Silueta", () => {
     await conEntregas(juego.page);
     await juego.abrirSilueta();
     await expect.poll(async () => Boolean((await juego.partida("silhouette"))?.target)).toBe(true);
-    const ajena = await context.newPage();
-    await ajena.goto("/");
+    const ajena = await sinApp(context);
     const vacia = await juego.partida("silhouette");
     await juego.elegirEnSilueta(a);
     const entregar = await retenerEntrega(juego.page, V1);

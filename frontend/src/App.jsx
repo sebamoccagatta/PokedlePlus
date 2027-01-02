@@ -63,7 +63,6 @@ export default function App() {
     retryLoad,
     saveError,
     retrySave,
-    recordable,
     savedRevision,
     error,
     setError,
@@ -73,14 +72,8 @@ export default function App() {
     nextInfinite,
   } = useGameState(t, addToast, clearToasts);
 
-  const { stats, recordGame } = useStats(mode, savedRevision);
+  const stats = useStats(mode, savedRevision, showStats);
   const { localMetrics, recentMetricEvents } = useLocalMetrics();
-
-  useEffect(() => {
-    if (recordable) {
-      recordGame(dayKey, state.won, state.attempts.length);
-    }
-  }, [recordable, state.won, state.attempts.length, dayKey, recordGame]);
 
   const {
     q,

@@ -30,17 +30,46 @@ export const fallar = (page, fallos) => page.evaluate((f) => { window.__fallos =
 /** Lo mismo que provoca una pestaña congelada al volver a primer plano. */
 export const despertar = (page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 
-/** Toma el candado de una partida desde `page` y devuelve la función que lo suelta. */
-export async function tomarCandado(page, modo, dia) {
+/** Toma el candado de una clave guardada desde `page` y devuelve la función que lo suelta. */
+export async function tomarCandadoDe(page, clave) {
   await page.evaluate((nombre) => new Promise((tomado) => {
     navigator.locks.request(nombre, () => new Promise((soltar) => { window.__soltar = soltar; tomado(); }));
-  }), candado(clavePartida(modo, dia)));
+  }), candado(clave));
   return () => page.evaluate(() => window.__soltar());
 }
-export const enEspera = (page, modo, dia) => page.evaluate(
-  async (nombre) => (await navigator.locks.query()).pending.filter((l) => l.name === nombre).length,
-  candado(clavePartida(modo, dia)),
-);
+export const tomarCandado = (page, modo, dia) => tomarCandadoDe(page, clavePartida(modo, dia));
+/** Cuántos tienen (`held`) y cuántos esperan (`pending`) el candado de una clave, en todas las pestañas. */
+export const estadoCandado = (page, clave) => page.evaluate(async (nombre) => {
+  const { held, pending } = await navigator.locks.query();
+  return { held: held.filter((l) => l.name === nombre).length, pending: pending.filter((l) => l.name === nombre).length };
+}, candado(clave));
+export const enEspera = async (page, modo, dia) => (await estadoCandado(page, clavePartida(modo, dia))).pending;
+
+/**
+ * Detiene a `page` una vez, justo antes de escribir `clave`, con todo lo que necesitaba ya leído. Leer y escribir
+ * es código síncrono: solo se puede intercalar otra pestaña frenando el hilo, y eso hace el pedido síncrono.
+ * Mientras está detenida no se puede evaluar nada en ella.
+ */
+export async function pausarAlEscribir(page, clave) {
+  let avisar, soltar;
+  const detenida = new Promise((r) => { avisar = r; });
+  const seguir = new Promise((r) => { soltar = r; });
+  await page.route("**/__pausa", async (route) => { avisar(); await seguir; await route.fulfill({ body: "" }); });
+  await page.evaluate((buscada) => {
+    const { setItem } = Storage.prototype;
+    let falta = true;
+    Storage.prototype.setItem = function (k, v) {
+      if (falta && this === window.localStorage && k === buscada) {
+        falta = false;
+        const pedido = new XMLHttpRequest();
+        pedido.open("GET", "/__pausa", false);
+        pedido.send();
+      }
+      return setItem.call(this, k, v);
+    };
+  }, clave);
+  return { detenida, soltar };
+}
 
 /**
  * Demora el aviso de que una escritura terminó. El candado ya se soltó y lo escrito ya está: es el instante en
@@ -78,3 +107,14 @@ export const retenidas = (page) => page.evaluate(() => window.__entregas.pendien
 export const sinCandados = (page) => page.addInitScript(() => {
   Object.defineProperty(Navigator.prototype, "locks", { value: undefined, configurable: true });
 });
+
+/**
+ * Pestaña del mismo origen que no ejecuta la app, para escribir "por fuera". Con la app abierta recuperaría lo que
+ * falte contar y taparía el defecto. Tiene que ser un archivo que exista: si no, el servidor responde la app.
+ */
+export async function sinApp(context) {
+  const page = await context.newPage();
+  await page.goto("/logo.png");
+  if (await page.locator("#root").count()) throw new Error("la pestaña auxiliar ejecuta la app");
+  return page;
+}

@@ -197,7 +197,7 @@ test("después de medianoche se cuenta en su día, y la racha sigue con la parti
   });
 });
 
-test("ayer que responde con hoy ya contado: suma, no retrocede el día y hoy no se recuenta", async ({ juego, api, page }) => {
+test("ayer que responde con hoy ya contado: entra en su orden, no retrocede el día y hoy no se recuenta", async ({ juego, api, page }) => {
   const { datos, ultimo } = await aUnPaso("classic", true);
   await juego.sembrar(datos);
   await juego.entrar("classic");
@@ -211,7 +211,7 @@ test("ayer que responde con hoy ya contado: suma, no retrocede el día y hoy no 
   await expect.poll(async () => (await juego.stats("classic")).lastPlayedDay).toBe(DIA_SIGUIENTE);
   await juego.cambiarModo();
   soltar();
-  const esperada = { totalGames: 7, wins: 7, currentStreak: 6, maxStreak: 6, distribution: { 1: 1, 2: 1, 3: 5 }, lastPlayedDay: DIA_SIGUIENTE };
+  const esperada = { totalGames: 7, wins: 7, currentStreak: 7, maxStreak: 7, distribution: { 1: 1, 2: 1, 3: 5 }, lastPlayedDay: DIA_SIGUIENTE };
   await expect.poll(() => juego.estadistica("classic")).toEqual(esperada);
   await reabrir(juego, "classic");
   expect(await juego.estadistica("classic")).toEqual(esperada);

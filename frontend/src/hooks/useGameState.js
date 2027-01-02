@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { apiGuess, apiMeta, apiPokemon } from "../api.js";
-import { recordGameResult } from "./useStats.js";
+import { DAILY_MODE_IDS } from "../utils/dailyMission.js";
+import { recordGameResult, syncStats } from "../utils/statistics.js";
 import pokemonData from "../data/pokemon.json";
 import { compareGuess, fnv1a } from "../utils/gameLogic.js";
 import { getMaxAttempts } from "../constants/game.js";
@@ -22,6 +23,7 @@ const STORAGE_PREFIX = "pokedleplus:v1:";
 const EMPTY_STATE = { attempts: [], finished: false, won: false };
 // Claves cuyo cambio en otra pestaña afecta lo que se muestra.
 const SHARED_KEYS = /^pokedleplus:(v1|stats):/;
+const STATS_MODES = [...DAILY_MODE_IDS, "infinite"];
 // Se emite cuando cambia una partida guardada que no está en pantalla.
 export const GAME_SAVED_EVENT = "pokedleplus:game-saved";
 
@@ -102,7 +104,6 @@ export function useGameState(t, addToast, clearToasts) {
   // Partida en pantalla: null (cargando o sin variante), "ready" o "error".
   // El ref es la copia que leen las operaciones asíncronas al resolverse.
   // `confirmed` es lo último que esta pestaña vio guardado; `state` le suma lo que no pudo guardar.
-  // `record` indica que le toca contabilizar el resultado: no lo terminó otra pestaña.
   const [session, setSession] = useState(null);
   const sessionRef = useRef(null);
   const [loadRetry, setLoadRetry] = useState(0);
@@ -152,6 +153,15 @@ export function useGameState(t, addToast, clearToasts) {
     setSavedRevision((n) => n + 1);
     window.dispatchEvent(new Event(GAME_SAVED_EVENT));
   }, []);
+
+  /** Contabiliza una partida guardada terminada. Si falla o se interrumpe, la recupera el próximo syncStats. */
+  const recordResult = useCallback(async (mode, dayKey, { won, attempts }) => {
+    if (await recordGameResult(mode, dayKey, won, attempts.length)) notifySaved();
+  }, [notifySaved]);
+
+  const recoverStats = useCallback(async (modes) => {
+    if (await syncStats(modes)) notifySaved();
+  }, [notifySaved]);
 
   const unsavedOf = (mode, dayKey) =>
     unsavedRef.current.get(gameId(mode, dayKey)) ?? [];
@@ -207,19 +217,16 @@ export function useGameState(t, addToast, clearToasts) {
           state: settled.progress,
           confirmed: settled.confirmed,
           saved: settled.synced,
-          record: closed || (shown.record && sameProgress(settled.progress, shown.state)),
         });
+        if (closed) recordResult(mode, dayKey, progress);
         if (saved && settled.stale) commit(mode, dayKey);
       } else {
-        // La estadística no puede esperar a que se reabra: en pantalla la registra App.
-        if (closed) {
-          await recordGameResult(mode, dayKey, progress.won, progress.attempts.length);
-        }
+        if (closed) await recordResult(mode, dayKey, progress);
         if (saved) notifySaved();
       }
       return { ...result, shown: Boolean(shown) };
     },
-    [notifySaved, showSession],
+    [notifySaved, recordResult, showSession],
   );
 
   /** Lleva a la pantalla lo que haya guardado otra pestaña, y repone lo que haya pisado. */
@@ -231,13 +238,11 @@ export function useGameState(t, addToast, clearToasts) {
     const read = readProgress(gameEntry(dayKey, mode), current.confirmed, unsaved);
     if (read.status !== "ok") return;
 
-    const same = sameProgress(read.progress, current.state);
-    if (!same || !sameProgress(read.confirmed, current.confirmed)) {
+    if (!sameProgress(read.progress, current.state) || !sameProgress(read.confirmed, current.confirmed)) {
       showSession({
         ...current,
         state: read.progress,
         confirmed: read.confirmed,
-        record: same && current.record,
       });
     }
     if (read.stale || unsaved.length > 0) commit(mode, dayKey);
@@ -254,19 +259,26 @@ export function useGameState(t, addToast, clearToasts) {
       notifySaved();
     };
     const onStorage = (event) => {
-      if (event.key === null || SHARED_KEYS.test(event.key)) refresh();
+      if (event.key !== null && !SHARED_KEYS.test(event.key)) return;
+      refresh();
+      // Otra pestaña pudo cerrarse antes de contabilizar, o ser de una versión anterior.
+      const changed = STATS_MODES.filter((id) => event.key?.split(":").includes(id));
+      if (changed.length > 0) recoverStats(changed);
     };
     // Una pestaña congelada puede no haber recibido los eventos.
     const onVisible = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState !== "visible") return;
+      refresh();
+      recoverStats(STATS_MODES);
     };
+    recoverStats(STATS_MODES);
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [notifySaved, syncShown]);
+  }, [notifySaved, recoverStats, syncShown]);
 
   // Solo se expone la partida si corresponde a la variante y al desafío actuales:
   // nunca se renderiza la anterior bajo la nueva, ni siquiera un instante.
@@ -277,7 +289,6 @@ export function useGameState(t, addToast, clearToasts) {
   const ready = isShown && session.status === "ready";
   const loadError = isShown && session.status === "error";
   const saveError = ready && !session.saved;
-  const recordable = ready && session.record && session.state.finished;
   const state = ready ? session.state : EMPTY_STATE;
   // Mientras carga una variante diaria se muestra el día del Home, sin usarlo como identidad.
   const dayKey = ready
@@ -335,8 +346,8 @@ export function useGameState(t, addToast, clearToasts) {
         state: normalized,
         confirmed: loaded.confirmed,
         saved: unsaved.length === 0,
-        record: loaded.confirmed.finished,
       });
+      if (loaded.confirmed.finished) recordResult(mode, activeDayKey, loaded.confirmed);
       if (loaded.stale || unsaved.length > 0) commit(mode, activeDayKey);
 
       const activeMode = mode || "classic";
@@ -400,7 +411,7 @@ export function useGameState(t, addToast, clearToasts) {
     return () => {
       cancelled = true;
     };
-  }, [mode, infiniteKey, loadRetry, addToast, clearToasts, showSession, commit]);
+  }, [mode, infiniteKey, loadRetry, addToast, clearToasts, showSession, commit, recordResult]);
 
   // Global dayKey for Home
   useEffect(() => {
@@ -597,7 +608,6 @@ export function useGameState(t, addToast, clearToasts) {
     retryLoad,
     saveError,
     retrySave,
-    recordable,
     savedRevision,
     error,
     setError,

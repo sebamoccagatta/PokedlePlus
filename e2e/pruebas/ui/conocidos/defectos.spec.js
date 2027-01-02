@@ -103,15 +103,3 @@ test("B8 · compartir desde Estadísticas con partida en curso no dice Perdido",
     defectuoso: { terminada: false, linea: `${etiqueta}: ${juego.t.game.progress_status_lost} (X/30)` },
   });
 });
-
-test("B10 · la racha global se actualiza en el encabezado al ganar", async ({ juego }) => {
-  await juego.entrar("gen1");
-  await juego.intentar(await objetivo("gen1"));
-  await expect.poll(async () => (await juego.stats("gen1"))?.currentStreak).toBe(1);
-  await defectoConocido("B10", {
-    motivo: "globalStreak se memoriza antes de que el efecto de recordGame escriba las estadísticas",
-    observar: () => juego.rachaEncabezado(),
-    correcto: 1,
-    defectuoso: 0,
-  });
-});

@@ -55,11 +55,21 @@ export function readJson(key) {
   return { status: "invalid", value: null };
 }
 
+/** Todas las claves, o null si no se pueden listar. */
+export function listKeys() {
+  try {
+    const store = area();
+    return store && Array.from({ length: store.length }, (_, i) => store.key(i));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Ejecuta `section` (síncrona) sin que otra pestaña ejecute una con el mismo nombre. El navegador libera
  * el candado si la pestaña se cierra. Sin Web Locks corre directo: ahí no hay exclusión mutua.
  */
-async function exclusive(name, section) {
+export async function exclusive(name, section) {
   const locks = globalThis.navigator?.locks;
   if (!locks?.request) return section();
 
