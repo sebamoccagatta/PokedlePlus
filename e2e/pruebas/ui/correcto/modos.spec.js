@@ -115,7 +115,9 @@ test("dos pestañas que ganan el mismo desafío lo cuentan una sola vez", async 
   await otra.entrar("gen1");
   const p = await objetivo("gen1");
   await juego.intentar(p);
-  await otra.intentar(p);
+  // Fase 1B: la otra pestaña se entera de la victoria y ya no puede jugarla de nuevo.
+  await expect(otra.resumen()).toBeVisible();
+  await expect(otra.buscador).toBeDisabled();
   await otra.cambiarModo();
   await otra.volverAlHome();
   expect(await otra.stats("gen1")).toMatchObject({ totalGames: 1, wins: 1 });

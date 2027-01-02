@@ -6,13 +6,14 @@ import {
   getRecommendedMode,
   getModeStatus,
 } from "../utils/dailyMission.js";
+import { getText, setText } from "../utils/persistence.js";
 import { GAME_SAVED_EVENT } from "./useGameState.js";
 
 export function useHomeDashboard({ dayKey, modeCatalog, t }) {
   const [statusByMode, setStatusByMode] = useState(() => ({}));
   const [streakSummary, setStreakSummary] = useState({ current: 0, best: 0 });
   const [lastMode, setLastMode] = useState(
-    () => localStorage.getItem("pokedleplus:lastMode"),
+    () => getText("pokedleplus:lastMode"),
   );
 
   const missionModes = useMemo(
@@ -32,7 +33,7 @@ export function useHomeDashboard({ dayKey, modeCatalog, t }) {
     const syncDashboard = () => {
       setStatusByMode(computeStatuses());
       setStreakSummary(computeGlobalStreak(DAILY_MODE_IDS));
-      setLastMode(localStorage.getItem("pokedleplus:lastMode"));
+      setLastMode(getText("pokedleplus:lastMode"));
     };
 
     syncDashboard();
@@ -77,7 +78,7 @@ export function useHomeDashboard({ dayKey, modeCatalog, t }) {
   }, [ctaMode, lastMode, recommendedMode, t]);
 
   function handleSelectMode(modeId, onSelect) {
-    localStorage.setItem("pokedleplus:lastMode", modeId);
+    setText("pokedleplus:lastMode", modeId);
     setLastMode(modeId);
     onSelect(modeId);
   }

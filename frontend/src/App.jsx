@@ -10,6 +10,7 @@ import { useStats } from "./hooks/useStats.js";
 import { useLocalMetrics } from "./hooks/useLocalMetrics.js";
 import { generateShareText, shareResults } from "./utils/share.js";
 import { trackLocalMetricEvent } from "./utils/localMetrics.js";
+import { getText, setText } from "./utils/persistence.js";
 import { apiMeta } from "./api.js";
 import {
   DAILY_MODE_IDS,
@@ -49,7 +50,7 @@ export default function App() {
   const [homeScreen, setHomeScreen] = useState("catalog");
   const [dailyReferenceDayKey, setDailyReferenceDayKey] = useState("");
   const [lastMode, setLastMode] = useState(
-    () => localStorage.getItem("pokedleplus:lastMode") || "classic"
+    () => getText("pokedleplus:lastMode") || "classic"
   );
 
   const {
@@ -60,6 +61,9 @@ export default function App() {
     ready,
     loadError,
     retryLoad,
+    saveError,
+    retrySave,
+    recordable,
     savedRevision,
     error,
     setError,
@@ -73,10 +77,10 @@ export default function App() {
   const { localMetrics, recentMetricEvents } = useLocalMetrics();
 
   useEffect(() => {
-    if (state.finished && dayKey) {
+    if (recordable) {
       recordGame(dayKey, state.won, state.attempts.length);
     }
-  }, [state.finished, state.won, state.attempts.length, dayKey, recordGame]);
+  }, [recordable, state.won, state.attempts.length, dayKey, recordGame]);
 
   const {
     q,
@@ -109,7 +113,7 @@ export default function App() {
 
   useEffect(() => {
     const onStorage = () => {
-      setLastMode(localStorage.getItem("pokedleplus:lastMode") || "classic");
+      setLastMode(getText("pokedleplus:lastMode") || "classic");
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -206,7 +210,7 @@ export default function App() {
     if (!postGameAction) return;
 
     if (postGameAction.type === "next-mode" && postGameAction.modeId) {
-      localStorage.setItem("pokedleplus:lastMode", postGameAction.modeId);
+      setText("pokedleplus:lastMode", postGameAction.modeId);
       setLastMode(postGameAction.modeId);
       changeMode(postGameAction.modeId);
       return;
@@ -355,6 +359,8 @@ export default function App() {
               ready={ready}
               loadError={loadError}
               onRetry={retryLoad}
+              saveError={saveError}
+              onRetrySave={retrySave}
               finished={state.finished}
               won={state.won}
               attemptsCount={state.attempts.length}

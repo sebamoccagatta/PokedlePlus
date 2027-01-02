@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
+import { getText, setText } from "../utils/persistence.js";
 
 const THEME_KEY = "pokedleplus:theme";
 
 export function useTheme() {
   const [theme, setThemeState] = useState(() => {
-    const saved = localStorage.getItem(THEME_KEY);
+    const saved = getText(THEME_KEY);
     if (saved === "light" || saved === "dark") {
       return saved;
     }
@@ -25,7 +26,7 @@ export function useTheme() {
       root.classList.remove("dark");
     }
 
-    localStorage.setItem(THEME_KEY, theme);
+    setText(THEME_KEY, theme);
   }, [theme]);
 
   const toggleTheme = () => {

@@ -27,6 +27,8 @@ export default function SearchPanel({
   ready = true,
   loadError = false,
   onRetry,
+  saveError = false,
+  onRetrySave,
   finished,
   won = false,
   attemptsCount = 0,
@@ -344,13 +346,13 @@ export default function SearchPanel({
       </div>
 
       {/* Sin onClose a propósito: no vence, es la salida de una carga fallida. */}
-      {loadError && (
+      {(loadError || saveError) && (
         <div className="mt-4">
           <Toast kind="error" title={t("game.error_title")}>
-            {t("game.meta_error")}{" "}
+            {t(loadError ? "game.meta_error" : "game.save_error")}{" "}
             <button
               type="button"
-              onClick={onRetry}
+              onClick={loadError ? onRetry : onRetrySave}
               className="ml-2 rounded-lg border border-white/40 px-3 py-1 text-xs font-bold text-white hover:bg-white/20"
             >
               {t("game.retry")}
